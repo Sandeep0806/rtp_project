@@ -1,0 +1,363 @@
+@startuml ClassDiagram
+title Core Classes - Quantum Video Labeling System
+
+package "processing" {
+  class ClassicalFeatureExtractor {
+    +forward(x: Tensor): Tensor
+    --
+    -features: Sequential
+    -dimension_reduction: Linear
+  }
+
+  class QuantumLayer {
+    +forward(inputs: Tensor, weights: Tensor): Tensor
+    --
+    -n_qubits: int
+    -n_layers: int
+    -device: QNodeDevice
+    -quantum_circuit(...)
+  }
+
+  class HybridQuantumModel {
+    +forward(x: Tensor): Tensor
+    --
+    -feature_extractor: ClassicalFeatureExtractor
+    -quantum_prep: Linear
+    -quantum_layer: QuantumLayer
+    -quantum_weights: Parameter
+    -classical_head: Sequential
+  }
+
+  class VideoProcessor {
+    +preprocess_frame(frame: ndarray): Tensor
+    +predict_detections(frame: ndarray): List<Detection>
+    +predict(frame: ndarray): (str, float)
+    +process_video(video_path: str): List<FrameResult>
+    --
+    -device: torch.device
+    -model
+    -class_names: List<str>
+    -use_demo_mode: bool
+    -use_object_detection: bool
+    -detection_threshold: float
+  }
+}
+
+HybridQuantumModel --> ClassicalFeatureExtractor : composes
+HybridQuantumModel --> QuantumLayer : uses
+VideoProcessor --> HybridQuantumModel : uses (hybrid mode)
+
+note right of VideoProcessor
+In demo mode, VideoProcessor\nwraps torchvision models:
+- FasterRCNN for detection\n- ResNet18 for classification
+end note
+
+@enduml
+
+
+@startuml WebUploadSequence
+title Sequence - Web Video Upload and Processing
+
+actor User
+participant "Browser\n(index.html + script.js)" as Browser
+participant "FastAPI App\n(main.py)" as API
+participant "VideoProcessor\n(processing.VideoProcessor)" as VP
+
+User -> Browser : Select video\nclick \"Upload\"
+Browser -> API : POST /label-video/\n(video file)
+API -> API : Save temp video\nCreate result_id\nstatus='processing'
+API -> API : create_task(process_video_task)
+API --> Browser : {\"result_id\"}
+
+loop Poll until completed
+  Browser -> API : GET /results/{result_id}
+  API --> Browser : {status, results?}
+end
+
+API -> VP : process_video(video_path)
+VP -> VP : For each frame:\npreprocess_frame\npredict_detections/predict
+VP --> API : List<FrameResult>
+API --> Browser : {status='completed', results}
+
+User <-- Browser : Render per-frame\nlabels / detections
+
+@enduml
+
+@startuml Activity_UploadAndProcessing
+title Activity - Video Upload and Labeling Flow
+
+start
+:User selects video\nin browser;
+:Browser sends POST /label-video/\nwith video file;
+:FastAPI saves temp video\nand creates result_id;
+fork
+  :FastAPI returns result_id\nto browser;
+fork again
+  :Background task starts\nprocess_video_task;
+  :VideoProcessor opens video\nand reads frames;
+  repeat
+    :Preprocess frame;
+    if (Use object detection?) then (yes)
+      :Run predict_detections;
+    else (no)
+      :Run predict (classification);
+    endif
+    :Append frame result\nto results list;
+  repeat while (More frames?)
+  :Close video and store\nresults in results_db;
+  :Update status_db[result_id]\n= "completed" or "failed";
+end fork
+
+repeat
+  :Browser polls\nGET /results/{result_id};
+  if (status == "completed") then (yes)
+    :Render results\nper frame to user;
+    stop
+  else (no)
+  endif
+repeat while (status != "completed"\nand status != "failed")
+
+stop
+@enduml
+
+
+@startuml ComponentDiagram
+title Component Diagram - Quantum Video Labeling System
+
+package "Client Side" {
+  [Browser UI\n(index.html + script.js)] as BrowserUI
+}
+
+package "Backend API (FastAPI)" {
+  [FastAPI Application\n(main.py)] as FastAPIApp
+  [Async Task\nprocess_video_task] as ProcessTask
+}
+
+package "Processing Layer" {
+  [VideoProcessor\n(processing.VideoProcessor)] as VideoProc
+  [HybridQuantumModel\n(processing.HybridQuantumModel)] as HybridModel
+  [ClassicalFeatureExtractor] as FeatExtractor
+  [QuantumLayer] as QLayer
+}
+
+package "ML / Libraries" {
+  [TorchVision Models\n(FasterRCNN, ResNet18)] as TorchVision
+  [PennyLane Backend] as PennyLane
+}
+
+package "Data / Storage" {
+  [In-memory Results\nresults_db, status_db] as ResultsStore
+  [Temp Video Files\n(local filesystem)] as TempFiles
+  [Training Dataset\n./data] as TrainData
+  [Model Checkpoints\nbest_model.pth] as ModelCkpt
+}
+
+BrowserUI --> FastAPIApp : HTTP\n/label-video,\n/results/{id}
+FastAPIApp --> ProcessTask : create_task()
+ProcessTask --> VideoProc : process_video(video_path)
+VideoProc --> TorchVision : inference\n(detection/classification)
+VideoProc --> HybridModel : inference\n(hybrid mode)
+HybridModel --> FeatExtractor
+HybridModel --> QLayer
+QLayer --> PennyLane : execute\nquantum circuit
+VideoProc --> TempFiles : read frames
+FastAPIApp --> TempFiles : save\nuploaded video
+ProcessTask --> ResultsStore : write\nresults, status
+FastAPIApp --> ResultsStore : read\nresults, status
+train "train.py" --> HybridModel : train()
+train "train.py" --> TrainData
+train "train.py" --> ModelCkpt : save best\nmodel
+
+@enduml
+
+
+@startuml DeploymentDiagram
+title Deployment Diagram - Runtime Environment
+
+node "User Device" {
+  artifact "Web Browser" as Browser
+}
+
+node "Application Server" {
+  node "Python Runtime" {
+    component "FastAPI App\n(main.py)" as App
+    component "Processing Module\n(processing.py, quantum_video_labeler.py)" as Proc
+    component "Training Script\n(train.py)" as TrainScript
+  }
+
+  node "ML Stack" {
+    component "PyTorch + TorchVision"
+    component "PennyLane"
+  }
+
+  node "Filesystem" {
+    database "Temp Video Storage"
+    database "Model Checkpoints\n(best_model.pth)"
+    folder "./data\n(training dataset)"
+  }
+}
+
+Browser -- App : HTTP over\nInternet / LAN
+App -- Proc
+Proc -- "PyTorch + TorchVision"
+Proc -- "PennyLane"
+TrainScript -- "PyTorch + TorchVision"
+TrainScript -- "PennyLane"
+App -- "Temp Video Storage"
+Proc -- "Temp Video Storage"
+TrainScript -- "./data\n(training dataset)"
+TrainScript -- "Model Checkpoints\n(best_model.pth)"
+
+@enduml
+
+
+@startuml ERDiagram
+title ER Diagram - Conceptual Data Model
+
+entity "VideoUpload" as VideoUpload {
+  * upload_id : UUID
+  --
+  file_name : string
+  created_at : datetime
+  status : enum\n{processing, completed, failed}
+}
+
+entity "Frame" as Frame {
+  * frame_id : int
+  --
+  frame_index : int
+}
+
+entity "Detection" as Detection {
+  * detection_id : int
+  --
+  label : string
+  confidence : float
+  x1 : int
+  y1 : int
+  x2 : int
+  y2 : int
+}
+
+entity "LabelResult" as LabelResult {
+  * result_id : UUID
+  --
+  summary : string
+}
+
+VideoUpload ||--o{ Frame : contains
+Frame ||--o{ Detection : has
+VideoUpload ||--|| LabelResult : produces
+
+@enduml
+
+
+@startuml ResultStateDiagram
+title State Diagram - Result Status Lifecycle
+
+[*] --> Uploaded
+Uploaded --> Processing : create_task\nprocess_video_task
+Processing --> Completed : success\nvideo processed
+Processing --> Failed : exception\nin processing
+Completed --> [*]
+Failed --> [*]
+
+state Uploaded {
+  note right
+    Temp video stored\nstatus_db[id] = "processing"\nresults_db[id] = None
+  end note
+}
+
+state Processing {
+  note right
+    Background worker reads frames\nand fills results_db[id]
+  end note
+}
+
+state Completed {
+  note right
+    Browser polling stops\nand displays results
+  end note
+}
+
+state Failed {
+  note right
+    Error message stored\nin results_db[id]["error"]
+  end note
+}
+
+@enduml
+
+
+@startuml SystemArchitecture
+title System Architecture - High Level View
+
+rectangle "Client Layer" {
+  actor User
+  component "Web UI\n(index.html + script.js)" as WebUI
+}
+
+rectangle "Application Layer" {
+  component "FastAPI Backend\n(main.py)" as Backend
+  component "Async Worker\nprocess_video_task" as Worker
+}
+
+rectangle "Processing Layer" {
+  component "VideoProcessor" as VP
+  component "HybridQuantumModel" as HQM
+  component "ClassicalFeatureExtractor" as CFE
+  component "QuantumLayer" as QL
+}
+
+rectangle "Data & Model Layer" {
+  database "results_db\nstatus_db" as InMemory
+  database "Dataset\n(./data)" as Dataset
+  database "Model Checkpoints\n(best_model.pth)" as Ckpt
+  folder "Temp Videos" as TempVid
+}
+
+User --> WebUI : upload video\nview labels
+WebUI --> Backend : HTTP\n/label-video,\n/results/{id}
+Backend --> Worker : create_task()
+Worker --> VP : process_video(video_path)
+VP --> HQM
+HQM --> CFE
+HQM --> QL
+Backend --> InMemory : read/write\nstatus, results
+Worker --> InMemory : write\nstatus, results
+Backend --> TempVid : save uploads
+VP --> TempVid : read frames
+HQM --> Ckpt : load weights\n(optional)
+Training "train.py" --> HQM : train()
+Training --> Dataset
+Training --> Ckpt : save best
+
+@enduml
+
+
+@startuml UseCaseDiagram
+title Use Case Diagram - System Capabilities
+
+actor "End User" as EndUser
+actor "ML Engineer" as MLE
+
+usecase "Upload Video\nfor Labeling" as UC_Upload
+usecase "View Labeled\nResults" as UC_ViewResults
+usecase "Run Real-time\nWebcam Labeler" as UC_Realtime
+usecase "Train Hybrid\nModel" as UC_Train
+usecase "Prepare Dataset\nStructure" as UC_PrepareData
+usecase "Visualize Quantum\nCircuit" as UC_VisualizeQC
+usecase "Benchmark Model\nPerformance" as UC_Benchmark
+
+EndUser --> UC_Upload
+EndUser --> UC_ViewResults
+EndUser --> UC_Realtime
+
+MLE --> UC_Train
+MLE --> UC_PrepareData
+MLE --> UC_VisualizeQC
+MLE --> UC_Benchmark
+
+UC_Train ..> UC_PrepareData : <<include>>
+
+@enduml python3 quantum_video_labeler.py

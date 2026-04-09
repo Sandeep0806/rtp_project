@@ -203,7 +203,7 @@ IMAGENET_CLASSES = [
     'scuba diver', 'rapeseed', 'daisy', "yellow lady's slipper", 'corn',
     'acorn', 'hip', 'buckeye', 'coral fungus', 'agaric',
     'gyromitra', 'stinkhorn', 'earthstar', 'hen-of-the-woods', 'bolete',
-    'ear', 'toilet tissue'
+    'ear', 'toilet tissue','pen' ,'watch'
 ]
 
 

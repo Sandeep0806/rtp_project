@@ -201,6 +201,31 @@ This project implements concepts from:
 
 This project is provided as-is for educational and research purposes.
 
+## Backend Service
+
+This project includes a FastAPI backend with a web interface to process videos.
+
+### Running the Backend
+
+1. **Install dependencies**:
+```bash
+pip install -r requirements.txt
+```
+
+2. **Run the FastAPI server**:
+```bash
+uvicorn main:app --reload
+```
+
+3. **Access the web interface**:
+Open your browser and navigate to `http://127.0.0.1:8000`. You will see a web page where you can upload a video for processing. The interface will show the upload progress and display the detection results once processing is complete.
+
+### API Endpoints
+
+- `GET /`: Serves the HTML web interface.
+- `POST /label-video/`: Upload a video for processing. This starts a background task and returns a `result_id`.
+- `GET /results/{result_id}`: Retrieve the processing status and results for a given `result_id`.
+
 ## Future Improvements
 
 - [ ] Support for more qubits and quantum layers
@@ -209,3 +234,5 @@ This project is provided as-is for educational and research purposes.
 - [ ] Real quantum hardware integration
 - [ ] Advanced data augmentation
 - [ ] Model quantization for faster inference
+
+# rtp_project
